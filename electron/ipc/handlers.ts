@@ -2345,6 +2345,14 @@ function getDisplayBoundsForSource(source: SelectedSource) {
   ).bounds
 }
 
+function getDisplayWorkAreaForSource(source: SelectedSource) {
+  const allDisplays = getScreen().getAllDisplays()
+  const primaryDisplay = getScreen().getPrimaryDisplay()
+  const { displayId } = resolveWindowsCaptureDisplay(source, allDisplays, primaryDisplay)
+  const matched = allDisplays.find((d) => d.id === displayId) ?? primaryDisplay
+  return matched.workArea
+}
+
 function parseXwininfoBounds(stdout: string): WindowBounds | null {
   const absX = stdout.match(/Absolute upper-left X:\s+(-?\d+)/)
   const absY = stdout.match(/Absolute upper-left Y:\s+(-?\d+)/)
@@ -4052,7 +4060,9 @@ export function registerIpcHandlers(
       let bounds: { x: number; y: number; width: number; height: number } | null = null
 
       if (source.id?.startsWith('screen:')) {
-        bounds = getDisplayBoundsForSource(source)
+        bounds = process.platform === 'darwin'
+          ? getDisplayWorkAreaForSource(source)
+          : getDisplayBoundsForSource(source)
       } else if (isWindow) {
         if (process.platform === 'darwin') {
           bounds = await resolveMacWindowBounds(source)
@@ -4068,7 +4078,12 @@ export function registerIpcHandlers(
       }
 
       // ── 3. Show traveling wave highlight ──
-      const pad = 6
+      // On macOS, screen highlights use workArea and no outward padding —
+      // macOS clamps window positions below the menu bar so outward
+      // padding only works on the left/top while right/bottom run off-screen.
+      const isScreen = source.id?.startsWith('screen:')
+      const isMacScreen = isScreen && process.platform === 'darwin'
+      const pad = isMacScreen ? 0 : 6
       const highlightWin = new BrowserWindow({
         x: bounds.x - pad,
         y: bounds.y - pad,
@@ -4086,13 +4101,18 @@ export function registerIpcHandlers(
 
       highlightWin.setIgnoreMouseEvents(true)
 
+      const borderRadius = isMacScreen ? 0 : 10
+      const glowInset = isMacScreen ? 0 : -4
+      const glowRadius = isMacScreen ? 0 : 14
+      const glowPad = isMacScreen ? 3 : 6
+
       const html = `<!DOCTYPE html>
 <html><head><style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{background:transparent;overflow:hidden;width:100vw;height:100vh}
 
 .border-wrap{
-  position:fixed;inset:0;border-radius:10px;padding:3px;
+  position:fixed;inset:0;border-radius:${borderRadius}px;padding:3px;
   background:conic-gradient(from var(--angle,0deg),
     transparent 0%,
     transparent 60%,
@@ -4110,7 +4130,7 @@ body{background:transparent;overflow:hidden;width:100vw;height:100vh}
 }
 
 .glow-wrap{
-  position:fixed;inset:-4px;border-radius:14px;padding:6px;
+  position:fixed;inset:${glowInset}px;border-radius:${glowRadius}px;padding:${glowPad}px;
   background:conic-gradient(from var(--angle,0deg),
     transparent 0%,
     transparent 65%,
